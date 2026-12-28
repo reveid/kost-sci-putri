@@ -2,7 +2,11 @@
 
 import { revalidatePath } from 'next/cache'
 import { createClient } from '@/lib/supabase/server'
-import { normalizeWhatsAppNumber, type UserRole } from '@/lib/types'
+import {
+  isValidHttpUrl,
+  normalizeWhatsAppNumber,
+  type UserRole,
+} from '@/lib/types'
 
 export interface UmkmActionResult {
   success: boolean
@@ -16,7 +20,11 @@ async function getStaffActor() {
   } = await supabase.auth.getUser()
 
   if (!user) {
-    return { supabase, actor: null, error: 'Sesi berakhir. Silakan login kembali.' }
+    return {
+      supabase,
+      actor: null,
+      error: 'Sesi berakhir. Silakan login kembali.',
+    }
   }
 
   const { data: actor } = await supabase
@@ -35,7 +43,11 @@ async function getStaffActor() {
     !actor.is_active ||
     (actor.role !== 'ADMIN' && actor.role !== 'MANAGER')
   ) {
-    return { supabase, actor: null, error: 'Anda tidak memiliki izin mengelola direktori UMKM.' }
+    return {
+      supabase,
+      actor: null,
+      error: 'Anda tidak memiliki izin mengelola direktori UMKM.',
+    }
   }
 
   return { supabase, actor, error: null }
@@ -54,6 +66,7 @@ export async function upsertUmkmAction(input: {
   category: string
   address: string
   whatsappNumber: string
+  mapsUrl: string
 }): Promise<UmkmActionResult> {
   const { supabase, actor, error: authError } = await getStaffActor()
   if (authError || !actor) {
@@ -64,12 +77,31 @@ export async function upsertUmkmAction(input: {
   const category = input.category.trim()
   const address = input.address.trim()
   const normalizedWa = normalizeWhatsAppNumber(input.whatsappNumber)
+  const cleanMapsUrl = input.mapsUrl.trim()
 
   if (!name) {
     return { success: false, error: 'Nama usaha wajib diisi.' }
   }
   if (!category) {
     return { success: false, error: 'Kategori usaha wajib dipilih.' }
+  }
+
+  // Validasi protokol aman untuk Link Google Maps (hanya http:// atau https://)
+  if (cleanMapsUrl && !isValidHttpUrl(cleanMapsUrl)) {
+    return {
+      success: false,
+      error:
+        'Link Google Maps tidak valid. Pastikan diawali dengan https:// atau http://.',
+    }
+  }
+
+  // Minimal salah satu dari No. WhatsApp atau Link Google Maps wajib diisi
+  if (!normalizedWa && !cleanMapsUrl) {
+    return {
+      success: false,
+      error:
+        'Minimal salah satu dari No. WhatsApp atau Link Google Maps wajib diisi.',
+    }
   }
 
   const branchId =
@@ -85,13 +117,11 @@ export async function upsertUmkmAction(input: {
     category,
     address: address || null,
     whatsapp_number: normalizedWa || null,
+    maps_url: cleanMapsUrl || null,
   }
 
   if (input.id) {
-    let query = supabase
-      .from('local_umkm')
-      .update(payload)
-      .eq('id', input.id)
+    let query = supabase.from('local_umkm').update(payload).eq('id', input.id)
 
     if (actor.role === 'MANAGER' && actor.branch_id) {
       query = query.eq('branch_id', actor.branch_id)

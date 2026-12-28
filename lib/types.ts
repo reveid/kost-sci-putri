@@ -169,6 +169,7 @@ export interface LocalUmkm {
   category: string
   address: string | null
   whatsapp_number: string | null
+  maps_url: string | null
   created_at: string
 }
 
@@ -393,4 +394,20 @@ export function normalizeWhatsAppNumber(raw: string | null | undefined): string 
   if (digits.startsWith('0')) return `62${digits.slice(1)}`
   if (digits.startsWith('8')) return `62${digits}`
   return digits
+}
+
+/**
+ * Validasi aman URL: hanya menerima protokol http:// atau https://
+ * untuk mencegah skema berbahaya seperti javascript: atau data:.
+ */
+export function isValidHttpUrl(raw: string | null | undefined): boolean {
+  if (!raw) return false
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
 }

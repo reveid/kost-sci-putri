@@ -4,6 +4,7 @@ import { useMemo, useState, useTransition } from 'react'
 import { useRouter } from 'next/navigation'
 import {
   Building2,
+  ExternalLink,
   Loader2,
   MapPin,
   MessageCircle,
@@ -28,6 +29,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
 import {
+  isValidHttpUrl,
   normalizeWhatsAppNumber,
   UMKM_CATEGORIES,
   type Branch,
@@ -64,6 +66,7 @@ export function UmkmDirectory({
   const [formCategory, setFormCategory] = useState<string>(UMKM_CATEGORIES[0])
   const [formAddress, setFormAddress] = useState('')
   const [formWa, setFormWa] = useState('')
+  const [formMapsUrl, setFormMapsUrl] = useState('')
   const [deletingId, setDeletingId] = useState<string | null>(null)
   const [isSaving, startSaveTransition] = useTransition()
 
@@ -99,6 +102,7 @@ export function UmkmDirectory({
     setFormCategory(UMKM_CATEGORIES[0])
     setFormAddress('')
     setFormWa('')
+    setFormMapsUrl('')
     setModalOpen(true)
   }
 
@@ -109,11 +113,30 @@ export function UmkmDirectory({
     setFormCategory(item.category)
     setFormAddress(item.address ?? '')
     setFormWa(item.whatsapp_number ?? '')
+    setFormMapsUrl(item.maps_url ?? '')
     setModalOpen(true)
   }
 
   function handleSave(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
+
+    const waDigits = normalizeWhatsAppNumber(formWa)
+    const trimmedMaps = formMapsUrl.trim()
+
+    if (trimmedMaps && !isValidHttpUrl(trimmedMaps)) {
+      toast.error(
+        'Link Google Maps harus berupa URL valid dengan awalan https:// atau http://.'
+      )
+      return
+    }
+
+    if (!waDigits && !trimmedMaps) {
+      toast.error(
+        'Minimal salah satu dari No. WhatsApp atau Link Google Maps wajib diisi.'
+      )
+      return
+    }
+
     startSaveTransition(async () => {
       const result = await upsertUmkmAction({
         id: editing?.id,
@@ -122,6 +145,7 @@ export function UmkmDirectory({
         category: formCategory,
         address: formAddress,
         whatsappNumber: formWa,
+        mapsUrl: trimmedMaps,
       })
 
       if (!result.success) {
@@ -256,6 +280,13 @@ export function UmkmDirectory({
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {filtered.map((item) => {
             const waDigits = normalizeWhatsAppNumber(item.whatsapp_number)
+            const safeMapsUrl =
+              item.maps_url && isValidHttpUrl(item.maps_url)
+                ? item.maps_url.trim()
+                : ''
+            const hasWa = Boolean(waDigits)
+            const hasMaps = Boolean(safeMapsUrl)
+
             return (
               <div
                 key={item.id}
@@ -263,14 +294,46 @@ export function UmkmDirectory({
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
-                    <span className="inline-flex items-center rounded-full border border-[#CBAB58]/40 bg-[#CBAB58]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#132147]">
-                      {item.category}
-                    </span>
-                    {item.branches?.name && (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5B6478]">
-                        <Building2 className="size-3 text-[#CBAB58]" />
-                        {item.branches.name}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="inline-flex items-center rounded-full border border-[#CBAB58]/40 bg-[#CBAB58]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#132147]">
+                        {item.category}
                       </span>
+                      {item.branches?.name && (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5B6478]">
+                          <Building2 className="size-3 text-[#CBAB58]" />
+                          {item.branches.name}
+                        </span>
+                      )}
+                    </div>
+
+                    {canManage && (
+                      <div className="flex items-center gap-1 shrink-0">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => openEditModal(item)}
+                          className="size-7 rounded-lg p-0 text-[#5B6478] hover:bg-slate-100 hover:text-[#132147]"
+                          aria-label={`Edit ${item.name}`}
+                        >
+                          <Pencil className="size-3.5" />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={deletingId === item.id}
+                          onClick={() => handleDelete(item)}
+                          className="size-7 rounded-lg p-0 text-red-500 hover:bg-red-50 hover:text-red-600"
+                          aria-label={`Hapus ${item.name}`}
+                        >
+                          {deletingId === item.id ? (
+                            <Loader2 className="size-3.5 animate-spin" />
+                          ) : (
+                            <Trash2 className="size-3.5" />
+                          )}
+                        </Button>
+                      </div>
                     )}
                   </div>
 
@@ -278,57 +341,62 @@ export function UmkmDirectory({
                     {item.name}
                   </h3>
 
-                  <p className="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-[#5B6478]">
-                    <MapPin className="mt-0.5 size-3.5 shrink-0 text-[#CBAB58]" />
-                    <span>{item.address || 'Dekat area Kost SCI Putri'}</span>
-                  </p>
+                  {item.address && (
+                    <p className="mt-2 flex items-start gap-1.5 text-xs leading-relaxed text-[#5B6478]">
+                      <MapPin className="mt-0.5 size-3.5 shrink-0 text-[#CBAB58]" />
+                      <span>{item.address}</span>
+                    </p>
+                  )}
                 </div>
 
-                <div className="mt-5 flex items-center gap-2 border-t border-slate-100 pt-3.5">
-                  {waDigits ? (
+                {/* Tombol Aksi Kondisional: WhatsApp / Google Maps / Keduanya */}
+                <div className="mt-5 border-t border-slate-100 pt-3.5">
+                  {hasWa && hasMaps ? (
+                    <div className="grid grid-cols-2 gap-2">
+                      <a
+                        href={`https://wa.me/${waDigits}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-2.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
+                      >
+                        <MessageCircle className="size-3.5 shrink-0" />
+                        <span className="truncate">WhatsApp</span>
+                      </a>
+                      <a
+                        href={safeMapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-xl border border-[#CBAB58]/60 bg-[#CBAB58]/12 px-2.5 text-xs font-semibold text-[#132147] transition-colors hover:bg-[#CBAB58]/22"
+                      >
+                        <MapPin className="size-3.5 shrink-0 text-[#9A7D2E]" />
+                        <span className="truncate">Google Maps</span>
+                      </a>
+                    </div>
+                  ) : hasWa ? (
                     <a
                       href={`https://wa.me/${waDigits}`}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
+                      className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100"
                     >
                       <MessageCircle className="size-3.5" />
                       <span>Hubungi via WhatsApp</span>
                     </a>
+                  ) : hasMaps ? (
+                    <a
+                      href={safeMapsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-[#CBAB58]/60 bg-[#CBAB58]/12 px-3 text-xs font-semibold text-[#132147] transition-colors hover:bg-[#CBAB58]/22"
+                    >
+                      <MapPin className="size-3.5 text-[#9A7D2E]" />
+                      <span>Buka di Google Maps</span>
+                      <ExternalLink className="size-3 text-[#5B6478]" />
+                    </a>
                   ) : (
-                    <span className="flex-1 text-xs text-slate-400">
-                      No. WhatsApp belum tersedia
-                    </span>
-                  )}
-
-                  {canManage && (
-                    <div className="flex items-center gap-1">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        onClick={() => openEditModal(item)}
-                        className="h-9 rounded-xl border-slate-200 px-2.5 text-[#132147]"
-                        aria-label={`Edit ${item.name}`}
-                      >
-                        <Pencil className="size-3.5" />
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={deletingId === item.id}
-                        onClick={() => handleDelete(item)}
-                        className="h-9 rounded-xl border-red-200 px-2.5 text-red-600 hover:bg-red-50"
-                        aria-label={`Hapus ${item.name}`}
-                      >
-                        {deletingId === item.id ? (
-                          <Loader2 className="size-3.5 animate-spin" />
-                        ) : (
-                          <Trash2 className="size-3.5" />
-                        )}
-                      </Button>
-                    </div>
+                    <p className="text-center text-xs text-slate-400">
+                      Kontak &amp; tautan lokasi belum diatur
+                    </p>
                   )}
                 </div>
               </div>
@@ -340,14 +408,14 @@ export function UmkmDirectory({
       {/* Modal Tambah / Edit UMKM */}
       {canManage && (
         <Dialog open={modalOpen} onOpenChange={setModalOpen}>
-          <DialogContent className="rounded-2xl sm:max-w-md bg-white p-6">
+          <DialogContent className="rounded-2xl sm:max-w-md bg-white p-6 max-h-[90dvh] overflow-y-auto">
             <DialogHeader>
               <DialogTitle className="text-lg font-semibold text-[#132147]">
                 {editing ? 'Edit Direktori UMKM' : 'Tambah UMKM Sekitar'}
               </DialogTitle>
               <DialogDescription>
-                Bantu penghuni menemukan layanan harian terpercaya di sekitar
-                cabang kost.
+                Isi minimal salah satu dari No. WhatsApp atau Link Google Maps
+                agar penghuni mudah menghubungi atau menemukan lokasi usaha.
               </DialogDescription>
             </DialogHeader>
 
@@ -402,27 +470,50 @@ export function UmkmDirectory({
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <Label htmlFor="umkm-wa">No. WhatsApp</Label>
-                <Input
-                  id="umkm-wa"
-                  type="tel"
-                  value={formWa}
-                  onChange={(e) => setFormWa(e.target.value)}
-                  placeholder="0812-3456-7890"
-                  disabled={isSaving}
-                  className="h-10 rounded-xl tabular-nums"
-                />
+              <div className="rounded-xl border border-slate-200/80 bg-[#F8F8F6] p-3.5 space-y-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#5B6478]">
+                  Kontak / Lokasi (Isi Minimal Satu)
+                </p>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="umkm-wa">No. WhatsApp (Opsional)</Label>
+                  <Input
+                    id="umkm-wa"
+                    type="tel"
+                    value={formWa}
+                    onChange={(e) => setFormWa(e.target.value)}
+                    placeholder="0812-3456-7890"
+                    disabled={isSaving}
+                    className="h-10 rounded-xl bg-white tabular-nums"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="umkm-maps">
+                    Link Google Maps (Opsional)
+                  </Label>
+                  <Input
+                    id="umkm-maps"
+                    type="url"
+                    value={formMapsUrl}
+                    onChange={(e) => setFormMapsUrl(e.target.value)}
+                    placeholder="https://maps.app.goo.gl/..."
+                    disabled={isSaving}
+                    className="h-10 rounded-xl bg-white"
+                  />
+                </div>
               </div>
 
               <div className="space-y-1.5">
-                <Label htmlFor="umkm-address">Alamat Singkat</Label>
+                <Label htmlFor="umkm-address">
+                  Alamat Singkat / Patokan (Opsional)
+                </Label>
                 <Textarea
                   id="umkm-address"
                   value={formAddress}
                   onChange={(e) => setFormAddress(e.target.value)}
                   rows={2}
-                  placeholder="Contoh: Jl. Melati No. 5 (50 meter dari gerbang Kost SCI 1)"
+                  placeholder="Contoh: 50 meter di sebelah kiri gerbang Kost SCI 1"
                   disabled={isSaving}
                   className="rounded-xl resize-none"
                 />
