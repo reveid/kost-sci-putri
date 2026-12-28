@@ -45,6 +45,7 @@ export default async function ManagerUmkmPage() {
         branches={branches ?? []}
         canManage={true}
         lockedBranchId={profile.role === 'MANAGER' ? profile.branch_id : null}
+        highlightBranchId={profile.role === 'MANAGER' ? profile.branch_id : null}
       />
     </div>
   )

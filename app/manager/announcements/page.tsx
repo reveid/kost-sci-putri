@@ -12,18 +12,22 @@ export default async function ManagerAnnouncementsPage() {
   const { profile, branch } = await requireRole(['ADMIN', 'MANAGER'])
   const supabase = await createClient()
 
-  const [{ data: branches }, { data: announcements }] = await Promise.all([
-    supabase
-      .from('branches')
-      .select('*')
-      .order('name', { ascending: true })
-      .returns<Branch[]>(),
+  const [{ data: allBranches }, { data: announcements }] = await Promise.all([
+    profile.role === 'ADMIN'
+      ? supabase
+          .from('branches')
+          .select('*')
+          .order('name', { ascending: true })
+          .returns<Branch[]>()
+      : Promise.resolve({ data: branch ? [branch] : [] }),
     supabase
       .from('announcements')
       .select('*, branches (id, name)')
       .order('created_at', { ascending: false })
       .returns<AnnouncementWithDetails[]>(),
   ])
+
+  const branches = allBranches ?? []
 
   return (
     <div className="space-y-6">

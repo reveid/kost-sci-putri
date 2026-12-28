@@ -9,15 +9,17 @@ export const metadata: Metadata = {
 }
 
 export default async function ManagerComplaintsPage() {
-  const { branch } = await requireRole(['ADMIN', 'MANAGER'])
+  const { profile, branch } = await requireRole(['ADMIN', 'MANAGER'])
   const supabase = await createClient()
 
-  const [{ data: branches }, { data: complaints }] = await Promise.all([
-    supabase
-      .from('branches')
-      .select('*')
-      .order('name', { ascending: true })
-      .returns<Branch[]>(),
+  const [{ data: allBranches }, { data: complaints }] = await Promise.all([
+    profile.role === 'ADMIN'
+      ? supabase
+          .from('branches')
+          .select('*')
+          .order('name', { ascending: true })
+          .returns<Branch[]>()
+      : Promise.resolve({ data: branch ? [branch] : [] }),
     supabase
       .from('complaints')
       .select(
@@ -31,6 +33,8 @@ export default async function ManagerComplaintsPage() {
       .order('created_at', { ascending: false })
       .returns<ComplaintWithDetails[]>(),
   ])
+
+  const branches = allBranches ?? []
 
   return (
     <div className="space-y-6">

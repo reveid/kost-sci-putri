@@ -99,14 +99,14 @@ Karena kesepakatan awal dan pembayaran pertama calon penghuni biasanya dilakukan
 | `invoices` | `id` (UUID, PK), `invoice_number` (TEXT, UNIQUE), `lease_id` (UUID, FK \-\> leases, nullable untuk iuran sukarela), `tenant_id` (UUID, FK \-\> profiles), `branch_id` (UUID, FK \-\> branches), `type` (ENUM: `RENT`, `VOLUNTARY_FEE`, `DEPOSIT`), `amount` (INT), `due_date` (DATE), `status` (ENUM: `UNPAID`, `PAID`, `EXPIRED`), `payment_gateway_ref` (TEXT), `payment_url` (TEXT), `paid_at` (TIMESTAMPTZ), `created_at` (TIMESTAMPTZ) |
 | `complaints` | `id` (UUID, PK), `tenant_id` (UUID, FK \-\> profiles), `room_id` (UUID, FK \-\> rooms), `branch_id` (UUID, FK \-\> branches), `title` (TEXT), `description` (TEXT), `photo_url` (TEXT), `status` (ENUM: `OPEN`, `IN_PROGRESS`, `RESOLVED`), `manager_note` (TEXT), `created_at` (TIMESTAMPTZ), `updated_at` (TIMESTAMPTZ) |
 | `announcements` | `id` (UUID, PK), `branch_id` (UUID, FK \-\> branches, nullable \= semua cabang), `title` (TEXT), `content` (TEXT), `created_by` (UUID, FK \-\> profiles), `created_at` (TIMESTAMPTZ) |
-| `local_umkm` | `id` (UUID, PK), `branch_id` (UUID, FK \-\> branches), `name` (TEXT), `category` (TEXT), `address` (TEXT), `whatsapp_number` (TEXT), `created_at` (TIMESTAMPTZ) |
+| `local_umkm` | `id` (UUID, PK), `branch_id` (UUID, FK \-\> branches), `name` (TEXT), `category` (TEXT), `address` (TEXT), `whatsapp_number` (TEXT, nullable), `maps_url` (TEXT, nullable), `created_at` (TIMESTAMPTZ) |
 | `notifications` | `id` (UUID, PK), `user_id` (UUID, FK \-\> profiles), `title` (TEXT), `message` (TEXT), `is_read` (BOOLEAN, default false), `wa_sent` (BOOLEAN, default false), `created_at` (TIMESTAMPTZ) |
 
 ## **4.2. Kebijakan Keamanan (Row Level Security / RLS)**
 
 * **Admin:** Memiliki akses baca dan tulis ke seluruh baris pada semua tabel.  
 * **Pengelola (Manager):** Hanya dapat mengakses data kamar, penghuni, kontrak, komplain, pengumuman, dan UMKM sesuai cabang yang ditugaskan (`branch_id`), serta tidak memiliki akses ke endpoint atau view laporan agregasi keuangan Admin.  
-* **Penghuni (Tenant):** Hanya dapat membaca dan memperbarui data yang terkait langsung dengan `auth.uid()` miliknya (profil sendiri, kontrak sendiri, invoice sendiri, komplain sendiri, notifikasi sendiri), serta hanya dapat membaca pengumuman dan direktori UMKM untuk cabangnya.  
+* **Penghuni (Tenant):** Hanya dapat membaca dan memperbarui data yang terkait langsung dengan `auth.uid()` miliknya (profil sendiri, kontrak sendiri, invoice sendiri, komplain sendiri, notifikasi sendiri). Untuk `announcements`, penghuni hanya dapat membaca pengumuman untuk cabangnya (`branch_id` miliknya atau `NULL`). Khusus **`local_umkm`**, seluruh penghuni dari Kost SCI 1–4 dapat membaca daftar UMKM lintas cabang di area sekitar (dengan urutan prioritas cabang tempat tinggalnya), sementara hak `INSERT`/`UPDATE`/`DELETE` tetap khusus Admin dan Pengelola.  
 * **Storage Bucket (`ktp-documents` & `complaint-photos`):** Disetel sebagai Private Bucket dengan akses berbasis signed URL agar foto KTP penghuni tidak dapat diakses publik secara sembarangan.
 
 # **5\. Spesifikasi Teknis & Arsitektur**

@@ -12,13 +12,15 @@ export default async function ManagerTenantsPage() {
   const { profile, branch } = await requireRole(['ADMIN', 'MANAGER'])
   const supabase = await createClient()
 
-  const [{ data: branches }, { data: availableRooms }, { data: leases }] =
+  const [{ data: allBranches }, { data: availableRooms }, { data: leases }] =
     await Promise.all([
-      supabase
-        .from('branches')
-        .select('*')
-        .order('name', { ascending: true })
-        .returns<Branch[]>(),
+      profile.role === 'ADMIN'
+        ? supabase
+            .from('branches')
+            .select('*')
+            .order('name', { ascending: true })
+            .returns<Branch[]>()
+        : Promise.resolve({ data: branch ? [branch] : [] }),
       supabase
         .from('rooms')
         .select('*')
@@ -39,6 +41,8 @@ export default async function ManagerTenantsPage() {
         .order('created_at', { ascending: false })
         .returns<LeaseWithDetails[]>(),
     ])
+
+  const branches = allBranches ?? []
 
   return (
     <div className="space-y-6">

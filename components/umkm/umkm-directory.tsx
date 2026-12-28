@@ -41,6 +41,7 @@ interface UmkmDirectoryProps {
   branches: Branch[]
   canManage: boolean
   lockedBranchId?: string | null
+  highlightBranchId?: string | null
 }
 
 export function UmkmDirectory({
@@ -48,11 +49,10 @@ export function UmkmDirectory({
   branches,
   canManage,
   lockedBranchId,
+  highlightBranchId,
 }: UmkmDirectoryProps) {
   const router = useRouter()
-  const [selectedBranchId, setSelectedBranchId] = useState<string>(
-    branches.length > 1 ? 'ALL' : (branches[0]?.id ?? 'ALL')
-  )
+  const [selectedBranchId, setSelectedBranchId] = useState<string>('ALL')
   const [selectedCategory, setSelectedCategory] = useState<string>('ALL')
   const [searchQuery, setSearchQuery] = useState('')
 
@@ -71,7 +71,7 @@ export function UmkmDirectory({
   const [isSaving, startSaveTransition] = useTransition()
 
   const filtered = useMemo(() => {
-    return items.filter((item) => {
+    const matching = items.filter((item) => {
       if (selectedBranchId !== 'ALL' && item.branch_id !== selectedBranchId) {
         return false
       }
@@ -83,12 +83,29 @@ export function UmkmDirectory({
         return (
           item.name.toLowerCase().includes(q) ||
           item.category.toLowerCase().includes(q) ||
-          (item.address?.toLowerCase().includes(q) ?? false)
+          (item.address?.toLowerCase().includes(q) ?? false) ||
+          (item.branches?.name.toLowerCase().includes(q) ?? false)
         )
       }
       return true
     })
-  }, [items, selectedBranchId, selectedCategory, searchQuery])
+
+    // Prioritaskan UMKM yang berada di cabang penghuni paling atas, lalu urutkan berdasarkan nama usaha
+    return [...matching].sort((a, b) => {
+      if (highlightBranchId) {
+        const aIsOwn = a.branch_id === highlightBranchId ? 0 : 1
+        const bIsOwn = b.branch_id === highlightBranchId ? 0 : 1
+        if (aIsOwn !== bIsOwn) return aIsOwn - bIsOwn
+      }
+      return a.name.localeCompare(b.name, 'id')
+    })
+  }, [
+    items,
+    selectedBranchId,
+    selectedCategory,
+    searchQuery,
+    highlightBranchId,
+  ])
 
   function openCreateModal() {
     setEditing(null)
@@ -286,27 +303,48 @@ export function UmkmDirectory({
                 : ''
             const hasWa = Boolean(waDigits)
             const hasMaps = Boolean(safeMapsUrl)
+            const isOwnBranch =
+              Boolean(highlightBranchId) &&
+              item.branch_id === highlightBranchId
+            const canEditThisItem =
+              canManage &&
+              (!lockedBranchId || item.branch_id === lockedBranchId)
 
             return (
               <div
                 key={item.id}
-                className="flex flex-col justify-between rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm transition-all hover:shadow-md"
+                className={`flex flex-col justify-between rounded-2xl border bg-white p-5 shadow-sm transition-all hover:shadow-md ${
+                  isOwnBranch
+                    ? 'border-[#CBAB58]/60 ring-1 ring-[#CBAB58]/20'
+                    : 'border-slate-200/70'
+                }`}
               >
                 <div>
                   <div className="flex items-start justify-between gap-2">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="inline-flex items-center rounded-full border border-[#CBAB58]/40 bg-[#CBAB58]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#132147]">
                         {item.category}
                       </span>
                       {item.branches?.name && (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5B6478]">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                            isOwnBranch
+                              ? 'border border-[#CBAB58]/50 bg-[#CBAB58]/15 text-[#132147]'
+                              : 'text-[#5B6478]'
+                          }`}
+                        >
                           <Building2 className="size-3 text-[#CBAB58]" />
-                          {item.branches.name}
+                          <span>{item.branches.name}</span>
+                          {isOwnBranch && (
+                            <span className="ml-0.5 font-semibold text-[#9A7D2E]">
+                              • Cabangmu
+                            </span>
+                          )}
                         </span>
                       )}
                     </div>
 
-                    {canManage && (
+                    {canEditThisItem && (
                       <div className="flex items-center gap-1 shrink-0">
                         <Button
                           type="button"
