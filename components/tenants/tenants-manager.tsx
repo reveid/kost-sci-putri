@@ -8,20 +8,24 @@ import {
   BedDouble,
   Building2,
   Calendar,
+  CalendarOff,
   Check,
   CheckCircle2,
   Copy,
   FileText,
   IdCard,
   Loader2,
+  LogOut,
   MessageCircle,
   Phone,
   Plus,
   Search,
+  ShieldCheck,
   Upload,
   Users,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { approveCheckoutAction } from '@/app/actions/checkout'
 import {
   getKtpSignedUrlAction,
   onboardTenantAction,
@@ -32,6 +36,7 @@ import {
   Dialog,
   DialogContent,
   DialogDescription,
+  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
@@ -44,8 +49,10 @@ import {
   getLeaseStatusBadgeClass,
   getLeaseStatusLabel,
   getRoomPriceByCycle,
+  normalizeWhatsAppNumber,
   type BillingCycleMonths,
   type Branch,
+  type LeaseStatus,
   type LeaseWithDetails,
   type Room,
 } from '@/lib/types'
@@ -111,8 +118,20 @@ export function TenantsManager({
   const [selectedBranchFilter, setSelectedBranchFilter] = useState<string>(
     branches.length > 1 ? 'ALL' : (branches[0]?.id ?? 'ALL')
   )
+  const [selectedStatusTab, setSelectedStatusTab] = useState<
+    'ALL' | LeaseStatus
+  >('ALL')
   const [searchQuery, setSearchQuery] = useState('')
   const [loadingKtpId, setLoadingKtpId] = useState<string | null>(null)
+
+  // Checkout approval modal state
+  const [checkoutLease, setCheckoutLease] = useState<LeaseWithDetails | null>(
+    null
+  )
+  const [depositResolution, setDepositResolution] = useState<
+    'NONE' | 'REFUNDED' | 'DEDUCTED'
+  >('NONE')
+  const [isApprovingCheckout, startCheckoutTransition] = useTransition()
 
   // Modal Onboarding state
   const [modalOpen, setModalOpen] = useState(false)
@@ -154,12 +173,27 @@ export function TenantsManager({
     [branchAvailableRooms, roomId]
   )
 
+  const checkoutPendingCount = useMemo(() => {
+    return leases.filter((lease) => {
+      if (
+        selectedBranchFilter !== 'ALL' &&
+        lease.branch_id !== selectedBranchFilter
+      ) {
+        return false
+      }
+      return lease.status === 'CHECKOUT_REQUESTED'
+    }).length
+  }, [leases, selectedBranchFilter])
+
   const filteredLeases = useMemo(() => {
     return leases.filter((lease) => {
       if (
         selectedBranchFilter !== 'ALL' &&
         lease.branch_id !== selectedBranchFilter
       ) {
+        return false
+      }
+      if (selectedStatusTab !== 'ALL' && lease.status !== selectedStatusTab) {
         return false
       }
       if (searchQuery.trim()) {
@@ -177,7 +211,35 @@ export function TenantsManager({
       }
       return true
     })
-  }, [leases, selectedBranchFilter, searchQuery])
+  }, [leases, selectedBranchFilter, selectedStatusTab, searchQuery])
+
+  function openCheckoutModal(lease: LeaseWithDetails) {
+    setCheckoutLease(lease)
+    const hasDeposit =
+      lease.deposit_amount > 0 || Boolean(lease.branches?.is_deposit_enabled)
+    setDepositResolution(hasDeposit ? 'REFUNDED' : 'NONE')
+  }
+
+  function handleApproveCheckout() {
+    if (!checkoutLease) return
+    startCheckoutTransition(async () => {
+      const result = await approveCheckoutAction({
+        leaseId: checkoutLease.id,
+        depositResolution,
+      })
+
+      if (!result.success) {
+        toast.error(result.error ?? 'Gagal menyelesaikan proses checkout.')
+        return
+      }
+
+      toast.success(
+        `Checkout ${checkoutLease.profiles?.full_name || 'penghuni'} selesai! Kamar ${checkoutLease.rooms?.room_number ?? ''} kini tersedia (AVAILABLE).`
+      )
+      setCheckoutLease(null)
+      router.refresh()
+    })
+  }
 
   function resetModal() {
     const initialBranch = lockedBranchId ?? branches[0]?.id ?? ''
@@ -339,6 +401,39 @@ export function TenantsManager({
           </Button>
         </div>
 
+        {/* Status Tabs (termasuk Pengajuan Checkout) */}
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3.5">
+          {(
+            [
+              { v: 'ALL', label: 'Semua Penghuni' },
+              { v: 'ACTIVE', label: 'Aktif' },
+              { v: 'CHECKOUT_REQUESTED', label: 'Pengajuan Checkout' },
+              { v: 'ENDED', label: 'Selesai' },
+            ] as const
+          ).map((tab) => {
+            const active = selectedStatusTab === tab.v
+            return (
+              <button
+                key={tab.v}
+                type="button"
+                onClick={() => setSelectedStatusTab(tab.v)}
+                className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition-all ${
+                  active
+                    ? 'bg-[#CBAB58]/25 text-[#132147] ring-1 ring-[#CBAB58]/60'
+                    : 'border border-slate-200/70 bg-white text-[#5B6478] hover:text-[#132147]'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {tab.v === 'CHECKOUT_REQUESTED' && checkoutPendingCount > 0 && (
+                  <span className="inline-flex min-w-4.5 h-4.5 items-center justify-center rounded-full bg-amber-500 px-1 text-[10px] font-bold tabular-nums text-white">
+                    {checkoutPendingCount}
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </div>
+
         {branches.length > 1 && (
           <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-3.5">
             <button
@@ -465,6 +560,31 @@ export function TenantsManager({
                       </p>
                     </div>
                   </div>
+                  {lease.status === 'CHECKOUT_REQUESTED' && (
+                    <div className="mt-3 flex flex-col gap-2.5 rounded-xl border border-amber-200 bg-amber-50 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+                      <div className="text-xs text-amber-900">
+                        <p className="font-semibold flex items-center gap-1.5">
+                          <CalendarOff className="size-3.5 text-amber-700" />
+                          <span>Pengajuan Berhenti Sewa</span>
+                        </p>
+                        <p className="mt-0.5 tabular-nums">
+                          Rencana keluar:{' '}
+                          <strong>
+                            {formatDateId(lease.checkout_requested_date)}
+                          </strong>
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        size="sm"
+                        onClick={() => openCheckoutModal(lease)}
+                        className="h-9 shrink-0 rounded-xl bg-[#132147] px-3.5 text-xs font-semibold text-white hover:bg-[#1c2f61]"
+                      >
+                        <LogOut className="size-3.5 text-[#CBAB58]" />
+                        <span>Proses &amp; Selesaikan Checkout</span>
+                      </Button>
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3.5">
@@ -502,7 +622,7 @@ export function TenantsManager({
 
                   {tenant?.phone && (
                     <a
-                      href={`https://wa.me/${normalizeWaPhone(tenant.phone)}`}
+                      href={`https://wa.me/${normalizeWhatsAppNumber(tenant.phone)}`}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="ml-auto inline-flex h-9 items-center gap-1.5 rounded-xl bg-emerald-50 px-3 text-xs font-medium text-emerald-700 border border-emerald-200 transition-colors hover:bg-emerald-100"
@@ -517,6 +637,156 @@ export function TenantsManager({
           })}
         </div>
       )}
+
+      {/* Modal Verifikasi & Penyelesaian Checkout */}
+      <Dialog
+        open={Boolean(checkoutLease)}
+        onOpenChange={(open) => {
+          if (!open && !isApprovingCheckout) setCheckoutLease(null)
+        }}
+      >
+        <DialogContent className="rounded-2xl sm:max-w-md bg-white p-6">
+          {checkoutLease && (
+            <>
+              <DialogHeader>
+                <DialogTitle className="text-lg font-semibold text-[#132147]">
+                  Verifikasi &amp; Selesaikan Checkout
+                </DialogTitle>
+                <DialogDescription>
+                  Pastikan pemeriksaan kondisi kamar telah selesai sebelum
+                  mengakhiri kontrak sewa.
+                </DialogDescription>
+              </DialogHeader>
+
+              <div className="space-y-4">
+                <div className="rounded-xl bg-[#F8F8F6] p-4 space-y-2 text-xs">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#5B6478]">Penghuni</span>
+                    <span className="font-semibold text-[#132147]">
+                      {checkoutLease.profiles?.full_name || '-'}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#5B6478]">Unit Kamar</span>
+                    <span className="font-semibold text-[#132147]">
+                      {checkoutLease.branches?.name} • Kamar{' '}
+                      {checkoutLease.rooms?.room_number}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#5B6478]">Rencana Keluar</span>
+                    <span className="font-semibold text-[#132147] tabular-nums">
+                      {formatDateId(checkoutLease.checkout_requested_date)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-[#5B6478]">Nominal Deposit</span>
+                    <span className="font-semibold text-[#132147] tabular-nums">
+                      {formatRupiah(checkoutLease.deposit_amount)}
+                    </span>
+                  </div>
+                </div>
+
+                {checkoutLease.deposit_amount > 0 ||
+                checkoutLease.branches?.is_deposit_enabled ? (
+                  <div className="space-y-2">
+                    <Label className="text-xs font-semibold text-[#132147]">
+                      Penyelesaian Uang Deposit
+                    </Label>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        disabled={isApprovingCheckout}
+                        onClick={() => setDepositResolution('REFUNDED')}
+                        className={`rounded-xl border p-3 text-left text-xs transition-all ${
+                          depositResolution === 'REFUNDED'
+                            ? 'border-[#132147] bg-[#132147] text-white'
+                            : 'border-slate-200 bg-white text-[#132147] hover:border-[#CBAB58]'
+                        }`}
+                      >
+                        <p className="font-semibold">Dikembalikan</p>
+                        <p
+                          className={`mt-0.5 text-[11px] ${
+                            depositResolution === 'REFUNDED'
+                              ? 'text-[#E8D296]'
+                              : 'text-[#5B6478]'
+                          }`}
+                        >
+                          Status: REFUNDED
+                        </p>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isApprovingCheckout}
+                        onClick={() => setDepositResolution('DEDUCTED')}
+                        className={`rounded-xl border p-3 text-left text-xs transition-all ${
+                          depositResolution === 'DEDUCTED'
+                            ? 'border-[#132147] bg-[#132147] text-white'
+                            : 'border-slate-200 bg-white text-[#132147] hover:border-[#CBAB58]'
+                        }`}
+                      >
+                        <p className="font-semibold">Dipotong</p>
+                        <p
+                          className={`mt-0.5 text-[11px] ${
+                            depositResolution === 'DEDUCTED'
+                              ? 'text-[#E8D296]'
+                              : 'text-[#5B6478]'
+                          }`}
+                        >
+                          Status: DEDUCTED
+                        </p>
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-2 rounded-xl border border-slate-200/70 bg-[#F8F8F6] px-3.5 py-2.5 text-xs text-[#5B6478]">
+                    <ShieldCheck className="size-4 text-[#CBAB58]" />
+                    <span>
+                      Cabang ini tidak memberlakukan deposit (status tetap{' '}
+                      <strong>NONE</strong>).
+                    </span>
+                  </div>
+                )}
+
+                <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-900">
+                  Menyetujui checkout akan mengubah kontrak menjadi{' '}
+                  <strong>ENDED</strong>, mengembalikan kamar menjadi{' '}
+                  <strong>AVAILABLE</strong>, dan menonaktifkan akun penghuni (
+                  <code className="font-mono">is_active = false</code>).
+                </div>
+
+                <DialogFooter className="-mx-6 -mb-6 rounded-b-2xl bg-[#F8F8F6] px-6 py-4">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setCheckoutLease(null)}
+                    disabled={isApprovingCheckout}
+                    className="rounded-xl"
+                  >
+                    Batal
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={isApprovingCheckout}
+                    onClick={handleApproveCheckout}
+                    className="rounded-xl bg-[#132147] text-white hover:bg-[#1c2f61]"
+                  >
+                    {isApprovingCheckout ? (
+                      <>
+                        <Loader2 className="size-4 animate-spin" />
+                        <span>Memproses...</span>
+                      </>
+                    ) : (
+                      'Selesaikan Checkout'
+                    )}
+                  </Button>
+                </DialogFooter>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
 
       {/* Multi-Step Onboarding Modal */}
       <Dialog

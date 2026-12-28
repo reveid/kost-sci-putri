@@ -97,3 +97,18 @@
     @apply font-sans;
   }
 }
+
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+  aside,
+  header,
+  nav {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+}

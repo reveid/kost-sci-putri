@@ -2,22 +2,34 @@
 
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import { useTransition } from 'react'
+import { useState, useTransition } from 'react'
 import {
   ArrowLeftRight,
+  BarChart3,
   BedDouble,
   Building2,
   FileText,
   Home,
   LayoutDashboard,
+  LayoutGrid,
   Loader2,
   LogOut,
   MapPin,
+  Megaphone,
   Receipt,
+  Store,
   Users,
+  Wrench,
 } from 'lucide-react'
 import { logoutAction } from '@/app/actions/auth'
 import { NotificationBell } from '@/components/layout/notification-bell'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
 import { getRoleLabel, type NotificationItem, type Profile } from '@/lib/types'
 
 export type ShellSection = 'admin' | 'manager' | 'tenant'
@@ -27,26 +39,100 @@ interface NavItem {
   href: string
   icon: React.ComponentType<{ className?: string }>
   exact?: boolean
+  mobilePrimary?: boolean
 }
 
 const NAV_ITEMS: Record<ShellSection, NavItem[]> = {
   admin: [
-    { label: 'Beranda', href: '/admin', icon: LayoutDashboard, exact: true },
+    {
+      label: 'Beranda',
+      href: '/admin',
+      icon: LayoutDashboard,
+      exact: true,
+      mobilePrimary: true,
+    },
     { label: 'Cabang', href: '/admin/branches', icon: Building2 },
-    { label: 'Kamar', href: '/admin/rooms', icon: BedDouble },
-    { label: 'Penghuni', href: '/admin/tenants', icon: Users },
+    {
+      label: 'Kamar',
+      href: '/admin/rooms',
+      icon: BedDouble,
+      mobilePrimary: true,
+    },
+    {
+      label: 'Penghuni',
+      href: '/admin/tenants',
+      icon: Users,
+      mobilePrimary: true,
+    },
     { label: 'Tagihan', href: '/admin/billing', icon: Receipt },
+    {
+      label: 'Laporan',
+      href: '/admin/reports',
+      icon: BarChart3,
+      mobilePrimary: true,
+    },
+    { label: 'Komplain', href: '/admin/complaints', icon: Wrench },
+    { label: 'Pengumuman', href: '/admin/announcements', icon: Megaphone },
+    { label: 'UMKM', href: '/admin/umkm', icon: Store },
   ],
   manager: [
-    { label: 'Beranda', href: '/manager', icon: LayoutDashboard, exact: true },
-    { label: 'Kamar', href: '/manager/rooms', icon: BedDouble },
-    { label: 'Penghuni', href: '/manager/tenants', icon: Users },
+    {
+      label: 'Beranda',
+      href: '/manager',
+      icon: LayoutDashboard,
+      exact: true,
+      mobilePrimary: true,
+    },
+    {
+      label: 'Kamar',
+      href: '/manager/rooms',
+      icon: BedDouble,
+      mobilePrimary: true,
+    },
+    {
+      label: 'Penghuni',
+      href: '/manager/tenants',
+      icon: Users,
+      mobilePrimary: true,
+    },
+    {
+      label: 'Komplain',
+      href: '/manager/complaints',
+      icon: Wrench,
+      mobilePrimary: true,
+    },
     { label: 'Tagihan', href: '/manager/billing', icon: Receipt },
+    { label: 'Pengumuman', href: '/manager/announcements', icon: Megaphone },
+    { label: 'UMKM', href: '/manager/umkm', icon: Store },
   ],
   tenant: [
-    { label: 'Beranda', href: '/tenant', icon: Home, exact: true },
-    { label: 'Tagihan', href: '/tenant/billing', icon: Receipt },
-    { label: 'Kontrak', href: '/tenant/contract', icon: FileText },
+    {
+      label: 'Beranda',
+      href: '/tenant',
+      icon: Home,
+      exact: true,
+      mobilePrimary: true,
+    },
+    {
+      label: 'Tagihan',
+      href: '/tenant/billing',
+      icon: Receipt,
+      mobilePrimary: true,
+    },
+    {
+      label: 'Komplain',
+      href: '/tenant/complaints',
+      icon: Wrench,
+      mobilePrimary: true,
+    },
+    {
+      label: 'Kontrak',
+      href: '/tenant/contract',
+      icon: FileText,
+      mobilePrimary: true,
+    },
+    { label: 'Pengumuman', href: '/tenant/announcements', icon: Megaphone },
+    { label: 'UMKM Sekitar', href: '/tenant/umkm', icon: Store },
   ],
 }
 
@@ -81,8 +167,12 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const pathname = usePathname()
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false)
   const [isPending, startTransition] = useTransition()
   const navItems = NAV_ITEMS[section]
+  const mobilePrimaryItems = navItems.filter((i) => i.mobilePrimary)
+  const mobileOverflowItems = navItems.filter((i) => !i.mobilePrimary)
+
   const firstName = getFirstName(profile.full_name, profile.email)
   const initials = getInitials(profile.full_name, profile.email)
 
@@ -98,6 +188,8 @@ export function AppShell({
     return pathname === item.href || pathname.startsWith(`${item.href}/`)
   }
 
+  const isOverflowActive = mobileOverflowItems.some((item) => isActive(item))
+
   function handleLogout() {
     startTransition(async () => {
       await logoutAction()
@@ -107,7 +199,7 @@ export function AppShell({
   return (
     <div className="flex min-h-dvh bg-[#F0EFEB] text-[#132147]">
       {/* Desktop Sidebar — Deep Navy #132147 with Warm Gold #CBAB58 accents */}
-      <aside className="hidden lg:flex lg:w-68 lg:shrink-0 lg:flex-col lg:sticky lg:top-0 lg:h-dvh bg-[#132147] text-white shadow-xl">
+      <aside className="hidden lg:flex lg:w-68 lg:shrink-0 lg:flex-col lg:sticky lg:top-0 lg:h-dvh bg-[#132147] text-white shadow-xl print:hidden">
         {/* Brand Header */}
         <div className="flex items-center gap-3 px-6 py-6 border-b border-white/10">
           <div className="flex size-10 items-center justify-center rounded-xl bg-white/10 ring-1 ring-[#CBAB58]/40">
@@ -124,7 +216,7 @@ export function AppShell({
         </div>
 
         {/* Navigation Menu */}
-        <nav className="flex-1 space-y-1.5 overflow-y-auto px-4 py-6">
+        <nav className="flex-1 space-y-1 overflow-y-auto px-4 py-5">
           <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-widest text-slate-400">
             Menu Utama
           </p>
@@ -158,7 +250,7 @@ export function AppShell({
 
           {/* Switcher khusus Admin antara Panel Admin & Panel Pengelola */}
           {profile.role === 'ADMIN' && (
-            <div className="pt-5 mt-5 border-t border-white/10">
+            <div className="pt-4 mt-4 border-t border-white/10">
               <p className="px-3 pb-2 text-[11px] font-semibold uppercase tracking-widest text-slate-400">
                 Pindah Panel
               </p>
@@ -211,7 +303,7 @@ export function AppShell({
       {/* Main Column */}
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Minimalist Top Bar */}
-        <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-[#F0EFEB]/90 backdrop-blur-md">
+        <header className="sticky top-0 z-30 border-b border-slate-200/70 bg-[#F0EFEB]/90 backdrop-blur-md print:hidden">
           <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
             <div className="flex items-center gap-3 min-w-0">
               <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#132147] text-[#CBAB58] lg:hidden">
@@ -259,18 +351,13 @@ export function AppShell({
         </main>
       </div>
 
-      {/* Mobile Bottom Navigation Bar (PWA-First) */}
+      {/* Mobile Bottom Navigation Bar — 4 Primary + 1 "Lainnya" */}
       <nav
         aria-label="Navigasi Utama Mobile"
-        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/80 bg-white/95 backdrop-blur-md lg:hidden pb-[env(safe-area-inset-bottom)]"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200/80 bg-white/95 backdrop-blur-md lg:hidden pb-[env(safe-area-inset-bottom)] print:hidden"
       >
-        <div
-          className="mx-auto grid max-w-md items-center px-2 py-1.5"
-          style={{
-            gridTemplateColumns: `repeat(${navItems.length}, minmax(0, 1fr))`,
-          }}
-        >
-          {navItems.map((item) => {
+        <div className="mx-auto grid max-w-md grid-cols-5 items-center px-1.5 py-1.5">
+          {mobilePrimaryItems.map((item) => {
             const Icon = item.icon
             const active = isActive(item)
             return (
@@ -289,12 +376,85 @@ export function AppShell({
                     active ? 'text-[#132147] scale-105' : ''
                   }`}
                 />
-                <span>{item.label}</span>
+                <span className="truncate max-w-full px-0.5">{item.label}</span>
               </Link>
             )
           })}
+
+          <button
+            type="button"
+            onClick={() => setMoreMenuOpen(true)}
+            className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-medium transition-colors ${
+              isOverflowActive
+                ? 'text-[#132147]'
+                : 'text-slate-400 hover:text-slate-600'
+            }`}
+          >
+            {isOverflowActive && (
+              <span className="absolute top-0.5 h-1 w-6 rounded-full bg-[#CBAB58]" />
+            )}
+            <LayoutGrid
+              className={`size-5 ${isOverflowActive ? 'text-[#132147]' : ''}`}
+            />
+            <span>Lainnya</span>
+          </button>
         </div>
       </nav>
+
+      {/* Mobile "Lainnya" Sheet / Modal */}
+      <Dialog open={moreMenuOpen} onOpenChange={setMoreMenuOpen}>
+        <DialogContent className="rounded-2xl sm:max-w-sm bg-white p-5">
+          <DialogHeader>
+            <DialogTitle className="text-base font-semibold text-[#132147]">
+              Menu Lainnya
+            </DialogTitle>
+            <DialogDescription>
+              Akses cepat fitur tambahan Kost SCI Putri.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid grid-cols-2 gap-2.5 pt-1">
+            {mobileOverflowItems.map((item) => {
+              const Icon = item.icon
+              const active = isActive(item)
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setMoreMenuOpen(false)}
+                  className={`flex flex-col items-start gap-2 rounded-2xl border p-4 text-sm font-medium transition-all ${
+                    active
+                      ? 'border-[#132147] bg-[#132147] text-white'
+                      : 'border-slate-200/80 bg-[#F8F8F6] text-[#132147] hover:border-[#CBAB58]'
+                  }`}
+                >
+                  <Icon
+                    className={`size-5 ${
+                      active ? 'text-[#CBAB58]' : 'text-[#CBAB58]'
+                    }`}
+                  />
+                  <span>{item.label}</span>
+                </Link>
+              )
+            })}
+          </div>
+
+          {profile.role === 'ADMIN' && (
+            <Link
+              href={section === 'admin' ? '/manager' : '/admin'}
+              onClick={() => setMoreMenuOpen(false)}
+              className="mt-1 flex items-center justify-center gap-2 rounded-xl border border-[#CBAB58]/50 bg-[#CBAB58]/10 px-4 py-2.5 text-xs font-semibold text-[#132147]"
+            >
+              <ArrowLeftRight className="size-4 text-[#9A7D2E]" />
+              <span>
+                {section === 'admin'
+                  ? 'Beralih ke Mode Pengelola'
+                  : 'Kembali ke Panel Admin'}
+              </span>
+            </Link>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

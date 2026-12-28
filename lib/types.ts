@@ -113,6 +113,69 @@ export interface NotificationItem {
   created_at: string
 }
 
+export interface Complaint {
+  id: string
+  tenant_id: string
+  room_id: string
+  branch_id: string
+  title: string
+  description: string
+  photo_url: string | null
+  status: ComplaintStatus
+  manager_note: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface ComplaintWithDetails extends Complaint {
+  branches?: Pick<Branch, 'id' | 'name'> | null
+  rooms?: Pick<Room, 'id' | 'room_number' | 'floor'> | null
+  profiles?: Pick<Profile, 'id' | 'full_name' | 'email' | 'phone'> | null
+}
+
+export interface Announcement {
+  id: string
+  branch_id: string | null
+  title: string
+  content: string
+  created_by: string | null
+  created_at: string
+}
+
+export interface AnnouncementWithDetails extends Announcement {
+  branches?: Pick<Branch, 'id' | 'name'> | null
+  author?: Pick<Profile, 'id' | 'full_name' | 'role'> | null
+}
+
+export type UmkmCategory =
+  | 'Laundry'
+  | 'Warung Makan'
+  | 'Fotokopi'
+  | 'Apotek'
+  | 'Lainnya'
+
+export const UMKM_CATEGORIES: UmkmCategory[] = [
+  'Laundry',
+  'Warung Makan',
+  'Fotokopi',
+  'Apotek',
+  'Lainnya',
+]
+
+export interface LocalUmkm {
+  id: string
+  branch_id: string
+  name: string
+  category: string
+  address: string | null
+  whatsapp_number: string | null
+  created_at: string
+}
+
+export interface LocalUmkmWithBranch extends LocalUmkm {
+  branches?: Pick<Branch, 'id' | 'name'> | null
+}
+
 export function getDashboardPathByRole(role: UserRole): string {
   switch (role) {
     case 'ADMIN':
@@ -295,4 +358,39 @@ export function formatDateTimeId(isoString: string | null | undefined): string {
     minute: '2-digit',
     timeZone: 'Asia/Jakarta',
   }).format(date) + ' WIB'
+}
+
+export function getComplaintStatusLabel(status: ComplaintStatus): string {
+  switch (status) {
+    case 'OPEN':
+      return 'Baru (Open)'
+    case 'IN_PROGRESS':
+      return 'Diproses'
+    case 'RESOLVED':
+      return 'Selesai'
+  }
+}
+
+export function getComplaintStatusBadgeClass(status: ComplaintStatus): string {
+  switch (status) {
+    case 'OPEN':
+      return 'bg-amber-50 text-amber-700 border-amber-200'
+    case 'IN_PROGRESS':
+      return 'bg-slate-100 text-[#132147] border-slate-200'
+    case 'RESOLVED':
+      return 'bg-emerald-50 text-emerald-700 border-emerald-200'
+  }
+}
+
+/**
+ * Normalisasi nomor WhatsApp ke format internasional Indonesia (628...).
+ * Menghapus spasi, strip, tanda +, dan simbol non-digit lainnya.
+ */
+export function normalizeWhatsAppNumber(raw: string | null | undefined): string {
+  if (!raw) return ''
+  const digits = raw.replace(/\D/g, '')
+  if (!digits) return ''
+  if (digits.startsWith('0')) return `62${digits.slice(1)}`
+  if (digits.startsWith('8')) return `62${digits}`
+  return digits
 }

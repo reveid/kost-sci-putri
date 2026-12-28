@@ -6,16 +6,20 @@ import {
   CalendarClock,
   FileText,
   MapPin,
-  ShieldCheck,
+  Megaphone,
+  Store,
+  Wrench,
 } from 'lucide-react'
 import { requireRole } from '@/lib/auth'
 import { createClient } from '@/lib/supabase/server'
 import {
   formatDateId,
+  formatDateTimeId,
   formatRupiah,
   getLeaseStatusBadgeClass,
   getLeaseStatusLabel,
   getRoomPriceByCycle,
+  type AnnouncementWithDetails,
   type LeaseWithDetails,
 } from '@/lib/types'
 
@@ -27,20 +31,28 @@ export default async function TenantDashboardPage() {
   const { profile, branch } = await requireRole(['TENANT'])
   const supabase = await createClient()
 
-  const { data: lease } = await supabase
-    .from('leases')
-    .select(
+  const [{ data: lease }, { data: recentAnnouncements }] = await Promise.all([
+    supabase
+      .from('leases')
+      .select(
+        `
+        *,
+        branches (id, name, address, is_deposit_enabled),
+        rooms (id, room_number, floor, price_1m, price_3m, price_6m, price_12m, status)
       `
-      *,
-      branches (id, name, address, is_deposit_enabled),
-      rooms (id, room_number, floor, price_1m, price_3m, price_6m, price_12m, status)
-    `
-    )
-    .eq('tenant_id', profile.id)
-    .in('status', ['ACTIVE', 'CHECKOUT_REQUESTED'])
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .maybeSingle<LeaseWithDetails>()
+      )
+      .eq('tenant_id', profile.id)
+      .in('status', ['ACTIVE', 'CHECKOUT_REQUESTED'])
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle<LeaseWithDetails>(),
+    supabase
+      .from('announcements')
+      .select('*, branches (id, name)')
+      .order('created_at', { ascending: false })
+      .limit(2)
+      .returns<AnnouncementWithDetails[]>(),
+  ])
 
   const activeAmount =
     lease && lease.rooms
@@ -57,7 +69,8 @@ export default async function TenantDashboardPage() {
           Selamat Datang, {profile.full_name || 'Penghuni'}
         </h1>
         <p className="mt-1 text-sm text-[#5B6478]">
-          Ringkasan informasi kamar dan masa sewa Anda di Kost SCI Putri.
+          Ringkasan informasi kamar, pengumuman terbaru, dan layanan harian di
+          Kost SCI Putri.
         </p>
       </div>
 
@@ -120,8 +133,8 @@ export default async function TenantDashboardPage() {
                 Surat Perjanjian Sewa
               </h3>
               <p className="mt-1.5 text-sm leading-relaxed text-[#5B6478]">
-                Lihat detail peraturan kost, rincian masa sewa, dan unduh salinan
-                resmi kontrak dalam format PDF kapan saja.
+                Lihat detail peraturan kost, unduh salinan kontrak PDF, atau
+                ajukan rencana checkout.
               </p>
             </div>
 
@@ -150,42 +163,120 @@ export default async function TenantDashboardPage() {
         </div>
       )}
 
-      {/* Info cards */}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <div className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm flex items-start gap-3.5">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-            <ShieldCheck className="size-5" />
+      {/* Pengumuman Terbaru (1-2 item) */}
+      {recentAnnouncements && recentAnnouncements.length > 0 && (
+        <section className="rounded-2xl border border-slate-200/70 bg-white p-5 sm:p-6 shadow-sm space-y-4">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="flex size-9 items-center justify-center rounded-xl bg-[#CBAB58]/15 text-[#9A7D2E]">
+                <Megaphone className="size-4.5" />
+              </div>
+              <div>
+                <h2 className="text-base font-semibold tracking-tight text-[#132147]">
+                  Pengumuman Terbaru
+                </h2>
+                <p className="text-xs text-[#5B6478]">
+                  Informasi penting dari pengelola Kost SCI Putri.
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/tenant/announcements"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-[#132147] hover:text-[#9A7D2E]"
+            >
+              <span>Lihat Semua</span>
+              <ArrowUpRight className="size-3.5 text-[#CBAB58]" />
+            </Link>
           </div>
-          <div>
-            <p className="text-sm font-semibold text-[#132147]">
-              Sewa All-In Tanpa Biaya Tersembunyi
-            </p>
-            <p className="mt-1 text-xs leading-relaxed text-[#5B6478]">
-              Tarif sewa kamar sudah mencakup fasilitas air, listrik, WiFi, dan
-              pengelolaan sampah bulanan.
-            </p>
-          </div>
-        </div>
 
+          <div className="grid gap-3 md:grid-cols-2">
+            {recentAnnouncements.map((ann) => (
+              <div
+                key={ann.id}
+                className="rounded-xl border border-slate-100 bg-[#F8F8F6] p-4 space-y-1.5"
+              >
+                <div className="flex items-center justify-between gap-2 text-[11px] text-[#5B6478]">
+                  <span className="font-semibold text-[#9A7D2E]">
+                    {ann.branch_id === null
+                      ? 'Semua Cabang'
+                      : (ann.branches?.name ?? 'Cabang')}
+                  </span>
+                  <span className="tabular-nums">
+                    {formatDateTimeId(ann.created_at)}
+                  </span>
+                </div>
+                <p className="text-sm font-semibold text-[#132147]">
+                  {ann.title}
+                </p>
+                <p className="line-clamp-2 text-xs leading-relaxed text-[#5B6478]">
+                  {ann.content}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Quick Action Cards */}
+      <div className="grid gap-4 sm:grid-cols-3">
         <Link
           href="/tenant/billing"
-          className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm flex items-start justify-between gap-3.5 transition-all hover:shadow-md hover:border-[#CBAB58]/60"
+          className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm flex items-start justify-between gap-3 transition-all hover:shadow-md hover:border-[#CBAB58]/60"
         >
-          <div className="flex items-start gap-3.5">
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#CBAB58]/15 text-[#9A7D2E]">
+          <div className="space-y-2">
+            <div className="flex size-10 items-center justify-center rounded-xl bg-[#CBAB58]/15 text-[#9A7D2E]">
               <CalendarClock className="size-5" />
             </div>
             <div>
               <p className="text-sm font-semibold text-[#132147]">
-                Tagihan Sewa &amp; Iuran Sukarela
+                Tagihan &amp; Iuran
               </p>
-              <p className="mt-1 text-xs leading-relaxed text-[#5B6478]">
-                Bayar tagihan berkala, ikut iuran dispenser &amp; gas, serta
-                lihat kuitansi digital melalui Midtrans.
+              <p className="mt-0.5 text-xs leading-relaxed text-[#5B6478]">
+                Bayar sewa kamar, iuran dispenser &amp; gas, dan cek kuitansi.
               </p>
             </div>
           </div>
-          <ArrowUpRight className="size-4 shrink-0 text-[#CBAB58] mt-1" />
+          <ArrowUpRight className="size-4 shrink-0 text-[#CBAB58]" />
+        </Link>
+
+        <Link
+          href="/tenant/complaints"
+          className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm flex items-start justify-between gap-3 transition-all hover:shadow-md hover:border-[#CBAB58]/60"
+        >
+          <div className="space-y-2">
+            <div className="flex size-10 items-center justify-center rounded-xl bg-amber-50 text-amber-700">
+              <Wrench className="size-5" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-[#132147]">
+                Lapor Kerusakan
+              </p>
+              <p className="mt-0.5 text-xs leading-relaxed text-[#5B6478]">
+                Buat tiket komplain fasilitas beserta foto dan pantau progres.
+              </p>
+            </div>
+          </div>
+          <ArrowUpRight className="size-4 shrink-0 text-[#CBAB58]" />
+        </Link>
+
+        <Link
+          href="/tenant/umkm"
+          className="rounded-2xl border border-slate-200/70 bg-white p-5 shadow-sm flex items-start justify-between gap-3 transition-all hover:shadow-md hover:border-[#CBAB58]/60"
+        >
+          <div className="space-y-2">
+            <div className="flex size-10 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+              <Store className="size-5" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-[#132147]">
+                Direktori UMKM
+              </p>
+              <p className="mt-0.5 text-xs leading-relaxed text-[#5B6478]">
+                Laundry, warung makan, apotek, &amp; fotokopi terdekat via WA.
+              </p>
+            </div>
+          </div>
+          <ArrowUpRight className="size-4 shrink-0 text-[#CBAB58]" />
         </Link>
       </div>
     </div>

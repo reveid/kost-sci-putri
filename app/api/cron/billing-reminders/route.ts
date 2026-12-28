@@ -20,6 +20,9 @@ interface ActiveLeaseRow {
   branch_id: string
   billing_cycle_months: BillingCycleMonths
   next_due_date: string
+  profiles: {
+    is_active: boolean
+  } | null
   rooms: {
     room_number: string
     price_1m: number
@@ -36,7 +39,7 @@ interface UnpaidInvoiceRow {
   amount: number
   due_date: string
   branches: { name: string } | null
-  profiles: { full_name: string; phone: string | null } | null
+  profiles: { full_name: string; phone: string | null; is_active: boolean } | null
 }
 
 function generateRentInvoiceNumber(dateIso: string): string {
@@ -105,6 +108,7 @@ async function runBillingAndReminders(request: NextRequest) {
         branch_id,
         billing_cycle_months,
         next_due_date,
+        profiles (is_active),
         rooms (room_number, price_1m, price_3m, price_6m, price_12m)
       `
       )
@@ -116,6 +120,8 @@ async function runBillingAndReminders(request: NextRequest) {
     }
 
     for (const lease of activeLeases ?? []) {
+      // Pastikan hanya menagih penghuni yang masih aktif (belum checkout)
+      if (!lease.profiles?.is_active) continue
       const daysUntilDue = diffDaysIso(todayWib, lease.next_due_date)
       if (daysUntilDue > 7 || !lease.rooms) continue
 
@@ -170,7 +176,7 @@ async function runBillingAndReminders(request: NextRequest) {
         amount,
         due_date,
         branches (name),
-        profiles (full_name, phone)
+        profiles (full_name, phone, is_active)
       `
       )
       .eq('status', 'UNPAID')
@@ -182,6 +188,7 @@ async function runBillingAndReminders(request: NextRequest) {
     }
 
     for (const inv of unpaidInvoices ?? []) {
+      if (!inv.profiles?.is_active) continue
       const daysRemaining = diffDaysIso(todayWib, inv.due_date)
       if (![3, 2, 1].includes(daysRemaining)) continue
 

@@ -19,9 +19,9 @@ export async function markNotificationReadAction(notificationId: string) {
 
   if (error) return { success: false }
 
-  revalidatePath('/tenant')
-  revalidatePath('/tenant/billing')
-  revalidatePath('/tenant/contract')
+  revalidatePath('/tenant', 'layout')
+  revalidatePath('/manager', 'layout')
+  revalidatePath('/admin', 'layout')
   return { success: true }
 }
 
@@ -41,8 +41,8 @@ export async function markAllNotificationsReadAction() {
 
   if (error) return { success: false }
 
-  revalidatePath('/tenant')
-  revalidatePath('/tenant/billing')
-  revalidatePath('/tenant/contract')
+  revalidatePath('/tenant', 'layout')
+  revalidatePath('/manager', 'layout')
+  revalidatePath('/admin', 'layout')
   return { success: true }
 }

@@ -9,6 +9,7 @@ import {
   ScrollText,
   ShieldCheck,
 } from 'lucide-react'
+import { CheckoutRequestCard } from '@/components/contract/checkout-request-card'
 import { requireRole } from '@/lib/auth'
 import { KOST_RULES } from '@/lib/pdf/lease-contract'
 import { createClient } from '@/lib/supabase/server'
@@ -18,6 +19,7 @@ import {
   getLeaseStatusBadgeClass,
   getLeaseStatusLabel,
   getRoomPriceByCycle,
+  getTodayWibIso,
   type LeaseWithDetails,
 } from '@/lib/types'
 
@@ -253,6 +255,14 @@ export default async function TenantContractPage() {
           </ol>
         </div>
       </div>
+
+      {/* Bagian Pengajuan Berhenti Sewa (Checkout) */}
+      <CheckoutRequestCard
+        leaseId={lease.id}
+        status={lease.status}
+        checkoutRequestedDate={lease.checkout_requested_date}
+        minDateIso={getTodayWibIso()}
+      />
     </div>
   )
 }
