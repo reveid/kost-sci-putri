@@ -161,10 +161,11 @@ export const config = {
   matcher: [
     /*
      * Cocokkan semua rute kecuali:
+     * - api/webhooks/* dan api/cron/* (dikecualikan sepenuhnya dari middleware auth/redirect)
      * - _next/static (file statis)
      * - _next/image (optimasi gambar)
      * - favicon.ico, manifest.webmanifest, ikon PWA, dan file aset gambar
      */
-    '/((?!_next/static|_next/image|favicon.ico|manifest\\.webmanifest|icons/.*|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
+    '/((?!api/webhooks|api/cron|_next/static|_next/image|favicon.ico|manifest\\.webmanifest|icons/.*|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)',
   ],
 }

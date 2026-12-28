@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import Script from 'next/script'
 import {
@@ -11,6 +11,7 @@ import {
   HeartHandshake,
   Loader2,
   Receipt,
+  RefreshCw,
   Sparkles,
 } from 'lucide-react'
 import { toast } from 'sonner'
@@ -52,6 +53,7 @@ interface TenantBillingClientProps {
   todayWibIso: string
   midtransClientKey: string
   midtransIsProduction: boolean
+  initialOrderId?: string | null
 }
 
 const VOLUNTARY_PRESETS = [10000, 20000, 50000]
@@ -63,13 +65,17 @@ export function TenantBillingClient({
   todayWibIso,
   midtransClientKey,
   midtransIsProduction,
+  initialOrderId,
 }: TenantBillingClientProps) {
   const router = useRouter()
   const [payingInvoiceId, setPayingInvoiceId] = useState<string | null>(null)
+  const [syncingKey, setSyncingKey] = useState<string | null>(null)
+  const [isAutoSyncing, setIsAutoSyncing] = useState(false)
   const [voluntaryAmount, setVoluntaryAmount] = useState<string>('20000')
   const [isPayingVoluntary, setIsPayingVoluntary] = useState(false)
   const [selectedReceipt, setSelectedReceipt] =
     useState<InvoiceWithDetails | null>(null)
+  const hasAutoSyncedRef = useRef(false)
 
   const unpaidInvoices = invoices.filter((inv) => inv.status === 'UNPAID')
   const paidInvoices = invoices.filter((inv) => inv.status === 'PAID')
@@ -78,18 +84,91 @@ export function TenantBillingClient({
     ? 'https://app.midtrans.com/snap/snap.js'
     : 'https://app.sandbox.midtrans.com/snap/snap.js'
 
-  function openMidtransSnap(snapToken: string, redirectUrl: string) {
+  const syncPaymentStatus = useCallback(
+    async (
+      payload: { orderId?: string; invoiceId?: string },
+      options?: { silentIfPending?: boolean }
+    ) => {
+      const key = payload.invoiceId ?? payload.orderId ?? 'auto'
+      setSyncingKey(key)
+      try {
+        const response = await fetch('/api/payments/sync-status', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        })
+
+        const data = (await response.json()) as {
+          success?: boolean
+          status?: string
+          message?: string
+          error?: string
+        }
+
+        if (!response.ok || !data.success) {
+          toast.error(
+            data.error || 'Gagal memeriksa status pembayaran ke Midtrans.'
+          )
+          return
+        }
+
+        if (data.status === 'PAID') {
+          toast.success(
+            data.message || 'Pembayaran terkonfirmasi Lunas! Status diperbarui.'
+          )
+        } else if (data.status === 'EXPIRED') {
+          toast.warning(
+            data.message || 'Transaksi sudah kedaluwarsa atau dibatalkan.'
+          )
+        } else if (!options?.silentIfPending) {
+          toast.info(
+            data.message || 'Status pembayaran masih menunggu penyelesaian.'
+          )
+        }
+
+        router.refresh()
+      } catch {
+        toast.error('Gagal menghubungi server untuk menyinkronkan status.')
+      } finally {
+        setSyncingKey(null)
+      }
+    },
+    [router]
+  )
+
+  // Otomatis sinkronisasi status jika URL memiliki parameter ?order_id=... setelah redirect dari Midtrans
+  useEffect(() => {
+    if (!initialOrderId || hasAutoSyncedRef.current) return
+    hasAutoSyncedRef.current = true
+
+    setIsAutoSyncing(true)
+    syncPaymentStatus({ orderId: initialOrderId })
+      .finally(() => {
+        setIsAutoSyncing(false)
+        router.replace('/tenant/billing')
+      })
+  }, [initialOrderId, router, syncPaymentStatus])
+
+  function openMidtransSnap(
+    snapToken: string,
+    redirectUrl: string,
+    invoiceNumber?: string
+  ) {
     if (typeof window !== 'undefined' && window.snap) {
       window.snap.pay(snapToken, {
         onSuccess: () => {
-          toast.success(
-            'Pembayaran berhasil diproses! Status tagihan akan segera diperbarui.'
-          )
-          router.refresh()
+          if (invoiceNumber) {
+            void syncPaymentStatus({ orderId: invoiceNumber })
+          } else {
+            toast.success(
+              'Pembayaran berhasil diproses! Status tagihan akan segera diperbarui.'
+            )
+            router.refresh()
+          }
         },
         onPending: () => {
           toast.info(
-            'Menunggu penyelesaian pembayaran. Selesaikan melalui QRIS/VA yang dipilih.'
+            'Menunggu penyelesaian pembayaran. Gunakan tombol "Cek Status" setelah selesai membayar.'
           )
           router.refresh()
         },
@@ -97,8 +176,14 @@ export function TenantBillingClient({
           toast.error('Pembayaran gagal diproses. Silakan coba lagi.')
         },
         onClose: () => {
-          toast.info('Jendela pembayaran ditutup.')
-          router.refresh()
+          if (invoiceNumber) {
+            void syncPaymentStatus(
+              { orderId: invoiceNumber },
+              { silentIfPending: true }
+            )
+          } else {
+            router.refresh()
+          }
         },
       })
       return
@@ -127,6 +212,7 @@ export function TenantBillingClient({
       const data = (await response.json()) as {
         snapToken?: string
         redirectUrl?: string
+        invoiceNumber?: string
         error?: string
       }
 
@@ -135,9 +221,15 @@ export function TenantBillingClient({
         return
       }
 
-      openMidtransSnap(data.snapToken, data.redirectUrl ?? '')
+      openMidtransSnap(
+        data.snapToken,
+        data.redirectUrl ?? '',
+        data.invoiceNumber
+      )
     } catch {
-      toast.error('Terjadi kesalahan jaringan saat menghubungi server pembayaran.')
+      toast.error(
+        'Terjadi kesalahan jaringan saat menghubungi server pembayaran.'
+      )
     } finally {
       setPayingInvoiceId(null)
     }
@@ -162,6 +254,7 @@ export function TenantBillingClient({
       const data = (await response.json()) as {
         snapToken?: string
         redirectUrl?: string
+        invoiceNumber?: string
         error?: string
       }
 
@@ -170,9 +263,15 @@ export function TenantBillingClient({
         return
       }
 
-      openMidtransSnap(data.snapToken, data.redirectUrl ?? '')
+      openMidtransSnap(
+        data.snapToken,
+        data.redirectUrl ?? '',
+        data.invoiceNumber
+      )
     } catch {
-      toast.error('Terjadi kesalahan jaringan saat menghubungi server pembayaran.')
+      toast.error(
+        'Terjadi kesalahan jaringan saat menghubungi server pembayaran.'
+      )
     } finally {
       setIsPayingVoluntary(false)
     }
@@ -187,6 +286,17 @@ export function TenantBillingClient({
       />
 
       <div className="space-y-8">
+        {isAutoSyncing && (
+          <div className="flex items-center gap-3 rounded-2xl border border-[#CBAB58]/50 bg-[#CBAB58]/15 px-4 py-3 text-sm font-medium text-[#132147]">
+            <Loader2 className="size-4 animate-spin text-[#132147]" />
+            <span>
+              Menyinkronkan status pembayaran dari Midtrans untuk{' '}
+              <code className="font-mono font-semibold">{initialOrderId}</code>
+              ...
+            </span>
+          </div>
+        )}
+
         {/* SECTION 1: TAGIHAN AKTIF (UNPAID) */}
         <section className="space-y-4">
           <div className="flex items-center justify-between gap-2">
@@ -227,6 +337,8 @@ export function TenantBillingClient({
               {unpaidInvoices.map((inv) => {
                 const daysLeft = diffDaysIso(todayWibIso, inv.due_date)
                 const isPaying = payingInvoiceId === inv.id
+                const isSyncing =
+                  syncingKey === inv.id || syncingKey === inv.invoice_number
                 const roomNum = inv.leases?.rooms?.room_number
 
                 let dueBadgeText = `Jatuh tempo ${formatDateId(inv.due_date)}`
@@ -281,25 +393,49 @@ export function TenantBillingClient({
                       </div>
                     </div>
 
-                    <Button
-                      type="button"
-                      size="lg"
-                      disabled={isPaying}
-                      onClick={() => handlePayInvoice(inv.id)}
-                      className="mt-5 h-11 w-full rounded-xl bg-[#132147] font-semibold text-white shadow-sm hover:bg-[#1c2f61]"
-                    >
-                      {isPaying ? (
-                        <>
-                          <Loader2 className="size-4 animate-spin" />
-                          <span>Membuka Midtrans Snap...</span>
-                        </>
-                      ) : (
-                        <>
-                          <CreditCard className="size-4 text-[#CBAB58]" />
-                          <span>Bayar Sekarang</span>
-                        </>
-                      )}
-                    </Button>
+                    <div className="mt-5 flex items-center gap-2">
+                      <Button
+                        type="button"
+                        size="lg"
+                        disabled={isPaying || isSyncing}
+                        onClick={() => handlePayInvoice(inv.id)}
+                        className="h-11 flex-1 rounded-xl bg-[#132147] font-semibold text-white shadow-sm hover:bg-[#1c2f61]"
+                      >
+                        {isPaying ? (
+                          <>
+                            <Loader2 className="size-4 animate-spin" />
+                            <span>Membuka Snap...</span>
+                          </>
+                        ) : (
+                          <>
+                            <CreditCard className="size-4 text-[#CBAB58]" />
+                            <span>Bayar Sekarang</span>
+                          </>
+                        )}
+                      </Button>
+
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="lg"
+                        disabled={isPaying || isSyncing}
+                        onClick={() =>
+                          syncPaymentStatus({
+                            invoiceId: inv.id,
+                            orderId: inv.invoice_number,
+                          })
+                        }
+                        className="h-11 shrink-0 rounded-xl border-slate-200 px-3.5 text-xs font-medium text-[#132147] hover:border-[#CBAB58] hover:bg-[#CBAB58]/10"
+                        title="Periksa status pembayaran langsung ke Midtrans"
+                      >
+                        <RefreshCw
+                          className={`size-3.5 text-[#CBAB58] ${
+                            isSyncing ? 'animate-spin' : ''
+                          }`}
+                        />
+                        <span>{isSyncing ? 'Cek...' : 'Cek Status'}</span>
+                      </Button>
+                    </div>
                   </div>
                 )
               })}
@@ -327,7 +463,9 @@ export function TenantBillingClient({
               </p>
               <div className="flex items-center gap-2 text-xs text-[#E8D296]">
                 <Droplets className="size-4 text-[#CBAB58]" />
-                <span>Mendukung ketersediaan air minum &amp; gas dapur 24 jam</span>
+                <span>
+                  Mendukung ketersediaan air minum &amp; gas dapur 24 jam
+                </span>
               </div>
             </div>
 

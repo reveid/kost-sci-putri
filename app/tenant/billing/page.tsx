@@ -8,8 +8,15 @@ export const metadata: Metadata = {
   title: 'Tagihan & Pembayaran',
 }
 
-export default async function TenantBillingPage() {
-  const { profile } = await requireRole(['TENANT'])
+export default async function TenantBillingPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ order_id?: string }>
+}) {
+  const [{ profile }, params] = await Promise.all([
+    requireRole(['TENANT']),
+    searchParams,
+  ])
   const supabase = await createClient()
 
   const { data: invoices } = await supabase
@@ -47,6 +54,7 @@ export default async function TenantBillingPage() {
         todayWibIso={getTodayWibIso()}
         midtransClientKey={process.env.NEXT_PUBLIC_MIDTRANS_CLIENT_KEY ?? ''}
         midtransIsProduction={process.env.MIDTRANS_IS_PRODUCTION === 'true'}
+        initialOrderId={params.order_id ?? null}
       />
     </div>
   )

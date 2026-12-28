@@ -18,6 +18,21 @@ export interface SnapTransactionResult {
   redirect_url: string
 }
 
+export interface MidtransStatusResponse {
+  status_code?: string
+  status_message?: string
+  transaction_id?: string
+  order_id?: string
+  gross_amount?: string
+  transaction_status?: string
+  fraud_status?: string
+  payment_type?: string
+}
+
+function getServerKey(): string {
+  return (process.env.MIDTRANS_SERVER_KEY ?? '').trim()
+}
+
 function getSnapEndpoint(): string {
   const isProd = process.env.MIDTRANS_IS_PRODUCTION === 'true'
   return isProd
@@ -25,10 +40,17 @@ function getSnapEndpoint(): string {
     : 'https://app.sandbox.midtrans.com/snap/v1/transactions'
 }
 
+function getStatusApiBase(): string {
+  const isProd = process.env.MIDTRANS_IS_PRODUCTION === 'true'
+  return isProd
+    ? 'https://api.midtrans.com/v2'
+    : 'https://api.sandbox.midtrans.com/v2'
+}
+
 export async function createMidtransSnapTransaction(
   payload: CreateSnapPayload
 ): Promise<SnapTransactionResult> {
-  const serverKey = process.env.MIDTRANS_SERVER_KEY
+  const serverKey = getServerKey()
   if (!serverKey) {
     throw new Error(
       'MIDTRANS_SERVER_KEY belum dikonfigurasi pada environment server.'
@@ -87,6 +109,56 @@ export async function createMidtransSnapTransaction(
   }
 }
 
+export async function getMidtransTransactionStatus(
+  orderId: string
+): Promise<{
+  found: boolean
+  httpStatus: number
+  data: MidtransStatusResponse
+}> {
+  const serverKey = getServerKey()
+  if (!serverKey) {
+    throw new Error(
+      'MIDTRANS_SERVER_KEY belum dikonfigurasi pada environment server.'
+    )
+  }
+
+  const basicAuth = Buffer.from(`${serverKey}:`).toString('base64')
+  const url = `${getStatusApiBase()}/${encodeURIComponent(orderId)}/status`
+
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: {
+      Accept: 'application/json',
+      Authorization: `Basic ${basicAuth}`,
+    },
+    cache: 'no-store',
+  })
+
+  const data = (await response.json().catch(() => ({}))) as MidtransStatusResponse
+
+  // Midtrans mengembalikan status_code "404" di body jika user belum memilih metode bayar
+  if (response.status === 404 || data.status_code === '404') {
+    return {
+      found: false,
+      httpStatus: 404,
+      data,
+    }
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      data.status_message || `Midtrans Status API error (HTTP ${response.status})`
+    )
+  }
+
+  return {
+    found: true,
+    httpStatus: response.status,
+    data,
+  }
+}
+
 /**
  * Verifikasi signature_key Midtrans menggunakan SHA-512:
  * SHA512(order_id + status_code + gross_amount + MIDTRANS_SERVER_KEY)
@@ -96,9 +168,14 @@ export function verifyMidtransSignature(params: {
   statusCode: string
   grossAmount: string
   signatureKey: string
-}): boolean {
-  const serverKey = process.env.MIDTRANS_SERVER_KEY
-  if (!serverKey || !params.signatureKey) return false
+}): { valid: boolean; reason?: string; expectedPrefix?: string } {
+  const serverKey = getServerKey()
+  if (!serverKey) {
+    return { valid: false, reason: 'MIDTRANS_SERVER_KEY kosong di server' }
+  }
+  if (!params.signatureKey) {
+    return { valid: false, reason: 'signature_key kosong pada payload' }
+  }
 
   const expectedHash = crypto
     .createHash('sha512')
@@ -107,12 +184,26 @@ export function verifyMidtransSignature(params: {
     )
     .digest('hex')
 
+  const normalizedActual = params.signatureKey.trim().toLowerCase()
   const expectedBuf = Buffer.from(expectedHash, 'utf8')
-  const actualBuf = Buffer.from(params.signatureKey.toLowerCase(), 'utf8')
+  const actualBuf = Buffer.from(normalizedActual, 'utf8')
 
   if (expectedBuf.length !== actualBuf.length) {
-    return false
+    return {
+      valid: false,
+      reason: `Panjang signature tidak cocok (expected ${expectedBuf.length}, got ${actualBuf.length})`,
+      expectedPrefix: expectedHash.slice(0, 12),
+    }
   }
 
-  return crypto.timingSafeEqual(expectedBuf, actualBuf)
+  const isMatch = crypto.timingSafeEqual(expectedBuf, actualBuf)
+  if (!isMatch) {
+    return {
+      valid: false,
+      reason: 'Hash SHA-512 tidak cocok dengan MIDTRANS_SERVER_KEY server',
+      expectedPrefix: expectedHash.slice(0, 12),
+    }
+  }
+
+  return { valid: true }
 }

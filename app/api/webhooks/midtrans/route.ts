@@ -1,14 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server'
+import { applyMidtransTransactionStatus } from '@/lib/midtrans/settlement'
 import { verifyMidtransSignature } from '@/lib/midtrans/snap'
-import { sendNotification } from '@/lib/notifications/adapter'
-import { createAdminClient } from '@/lib/supabase/admin'
-import {
-  addMonthsToDateString,
-  formatRupiah,
-  getInvoiceTypeLabel,
-  type BillingCycleMonths,
-  type Invoice,
-} from '@/lib/types'
 
 interface MidtransWebhookBody {
   order_id?: string
@@ -22,16 +14,42 @@ interface MidtransWebhookBody {
 
 export async function POST(request: NextRequest) {
   try {
-    const body = (await request.json().catch(() => ({}))) as MidtransWebhookBody
+    const body = (await request.json().catch(() => null)) as MidtransWebhookBody | null
 
-    const orderId = String(body.order_id ?? '')
-    const statusCode = String(body.status_code ?? '')
-    const grossAmount = String(body.gross_amount ?? '')
-    const signatureKey = String(body.signature_key ?? '')
-    const transactionStatus = String(body.transaction_status ?? '')
-    const fraudStatus = body.fraud_status ? String(body.fraud_status) : ''
+    if (!body || typeof body !== 'object') {
+      console.error('[Webhook Midtrans] Body JSON tidak valid atau kosong.')
+      return NextResponse.json(
+        { error: 'Body JSON webhook tidak valid.' },
+        { status: 400 }
+      )
+    }
+
+    const orderId = String(body.order_id ?? '').trim()
+    const statusCode = String(body.status_code ?? '').trim()
+    const grossAmount = String(body.gross_amount ?? '').trim()
+    const signatureKey = String(body.signature_key ?? '').trim()
+    const transactionStatus = String(body.transaction_status ?? '').trim()
+    const fraudStatus = body.fraud_status ? String(body.fraud_status).trim() : ''
+    const transactionId = body.transaction_id
+      ? String(body.transaction_id).trim()
+      : undefined
+
+    console.log('[Webhook Midtrans] Notifikasi diterima:', {
+      orderId,
+      statusCode,
+      grossAmount,
+      transactionStatus,
+      fraudStatus,
+      hasSignature: Boolean(signatureKey),
+    })
 
     if (!orderId || !statusCode || !grossAmount || !signatureKey) {
+      console.error('[Webhook Midtrans] Payload tidak lengkap:', {
+        orderId,
+        statusCode,
+        grossAmount,
+        hasSignature: Boolean(signatureKey),
+      })
       return NextResponse.json(
         { error: 'Payload webhook Midtrans tidak lengkap.' },
         { status: 400 }
@@ -39,150 +57,64 @@ export async function POST(request: NextRequest) {
     }
 
     // 1. Verifikasi signature_key secara kriptografis (SHA-512)
-    const isValid = verifyMidtransSignature({
+    const verification = verifyMidtransSignature({
       orderId,
       statusCode,
       grossAmount,
       signatureKey,
     })
 
-    if (!isValid) {
+    if (!verification.valid) {
+      console.error('[Webhook Midtrans] Verifikasi signature SHA-512 GAGAL:', {
+        orderId,
+        statusCode,
+        grossAmount,
+        reason: verification.reason,
+        receivedPrefix: signatureKey.slice(0, 12),
+        expectedPrefix: verification.expectedPrefix,
+        isProductionEnv: process.env.MIDTRANS_IS_PRODUCTION ?? 'unset',
+      })
       return NextResponse.json(
         { error: 'Signature key Midtrans tidak valid.' },
         { status: 403 }
       )
     }
 
-    const admin = createAdminClient()
+    // Tangani tombol "Test Notification" bawaan Dashboard Midtrans dengan 200 OK
+    if (orderId.startsWith('payment_notif_test_')) {
+      console.log('[Webhook Midtrans] Test notification Midtrans berhasil diverifikasi.')
+      return NextResponse.json({
+        received: true,
+        testNotification: true,
+        orderId,
+      })
+    }
 
-    const { data: invoice, error: invoiceError } = await admin
-      .from('invoices')
-      .select('*')
-      .eq('invoice_number', orderId)
-      .single<Invoice>()
+    // 2. Cocokkan berdasarkan `invoice_number` & terapkan status transaksi
+    const result = await applyMidtransTransactionStatus({
+      orderId,
+      transactionStatus,
+      fraudStatus,
+      transactionId,
+      source: 'webhook',
+    })
 
-    if (invoiceError || !invoice) {
+    if (!result.found) {
       return NextResponse.json(
-        { error: `Invoice ${orderId} tidak ditemukan.` },
+        { error: `Invoice dengan invoice_number ${orderId} tidak ditemukan.` },
         { status: 404 }
       )
     }
 
-    // Idempotency: jangan proses ulang invoice yang sudah PAID
-    if (invoice.status === 'PAID') {
-      return NextResponse.json({
-        received: true,
-        alreadyPaid: true,
-        invoiceNumber: invoice.invoice_number,
-      })
-    }
-
-    const isPaidStatus =
-      transactionStatus === 'settlement' ||
-      (transactionStatus === 'capture' &&
-        (!fraudStatus || fraudStatus === 'accept'))
-
-    const isFailedOrExpired = ['expire', 'cancel', 'deny'].includes(
-      transactionStatus
-    )
-
-    if (isPaidStatus) {
-      const paidAt = new Date().toISOString()
-
-      // a. Update status invoice menjadi PAID dan isi paid_at
-      const { error: updateInvError } = await admin
-        .from('invoices')
-        .update({
-          status: 'PAID',
-          paid_at: paidAt,
-          payment_gateway_ref:
-            body.transaction_id || invoice.payment_gateway_ref,
-        })
-        .eq('id', invoice.id)
-
-      if (updateInvError) {
-        throw new Error(
-          `Gagal memperbarui status invoice: ${updateInvError.message}`
-        )
-      }
-
-      // b. Jika tipe invoice adalah RENT, majukan next_due_date pada leases sesuai billing_cycle_months
-      if (invoice.type === 'RENT' && invoice.lease_id) {
-        const { data: lease } = await admin
-          .from('leases')
-          .select('id, billing_cycle_months, next_due_date')
-          .eq('id', invoice.lease_id)
-          .single<{
-            id: string
-            billing_cycle_months: BillingCycleMonths
-            next_due_date: string
-          }>()
-
-        if (lease) {
-          // Gunakan tanggal jatuh tempo terbesar antara invoice.due_date dan lease.next_due_date
-          const baseDate =
-            lease.next_due_date >= invoice.due_date
-              ? lease.next_due_date
-              : invoice.due_date
-          const updatedNextDueDate = addMonthsToDateString(
-            baseDate,
-            lease.billing_cycle_months
-          )
-
-          await admin
-            .from('leases')
-            .update({ next_due_date: updatedNextDueDate })
-            .eq('id', lease.id)
-        }
-      }
-
-      // c. Kirim notifikasi In-App (+ WA opsional via adapter)
-      const { data: tenantProfile } = await admin
-        .from('profiles')
-        .select('phone')
-        .eq('id', invoice.tenant_id)
-        .single<{ phone: string | null }>()
-
-      await sendNotification({
-        userId: invoice.tenant_id,
-        phone: tenantProfile?.phone,
-        title: 'Pembayaran Berhasil',
-        message: `Terima kasih, tagihan ${getInvoiceTypeLabel(invoice.type)} (${invoice.invoice_number}) sebesar ${formatRupiah(invoice.amount)} telah lunas.`,
-      })
-
-      return NextResponse.json({
-        received: true,
-        status: 'PAID',
-        invoiceNumber: invoice.invoice_number,
-      })
-    }
-
-    if (isFailedOrExpired) {
-      if (invoice.type === 'VOLUNTARY_FEE') {
-        await admin
-          .from('invoices')
-          .update({ status: 'EXPIRED' })
-          .eq('id', invoice.id)
-      } else {
-        // Untuk tagihan sewa, reset token agar penghuni bisa mengulang pembayaran bila Snap kedaluwarsa
-        await admin
-          .from('invoices')
-          .update({
-            status: 'EXPIRED',
-            payment_gateway_ref: null,
-            payment_url: null,
-          })
-          .eq('id', invoice.id)
-      }
-    }
-
     return NextResponse.json({
       received: true,
-      transactionStatus,
-      invoiceNumber: invoice.invoice_number,
+      invoiceNumber: result.invoiceNumber,
+      status: result.status,
+      alreadyPaid: result.alreadyPaid ?? false,
+      updated: result.updated,
     })
   } catch (err) {
-    console.error('[POST /api/webhooks/midtrans]', err)
+    console.error('[Webhook Midtrans] Unhandled error:', err)
     return NextResponse.json(
       { error: 'Terjadi kesalahan saat memproses webhook Midtrans.' },
       { status: 500 }
