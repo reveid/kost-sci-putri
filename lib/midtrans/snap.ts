@@ -30,7 +30,15 @@ export interface MidtransStatusResponse {
 }
 
 function getServerKey(): string {
-  return (process.env.MIDTRANS_SERVER_KEY ?? '').trim()
+  return (process.env.MIDTRANS_SERVER_KEY || '').trim()
+}
+
+function getSignatureSecretKey(): string {
+  return (
+    process.env.MIDTRANS_SIGNATURE_KEY ||
+    process.env.MIDTRANS_SERVER_KEY ||
+    ''
+  ).trim()
 }
 
 function getSnapEndpoint(): string {
@@ -161,17 +169,24 @@ export async function getMidtransTransactionStatus(
 
 /**
  * Verifikasi signature_key Midtrans menggunakan SHA-512:
- * SHA512(order_id + status_code + gross_amount + MIDTRANS_SERVER_KEY)
+ * SHA512(order_id + status_code + gross_amount + signatureSecretKey)
+ * Menggunakan MIDTRANS_SIGNATURE_KEY jika disetel, atau fallback ke MIDTRANS_SERVER_KEY.
  */
 export function verifyMidtransSignature(params: {
   orderId: string
   statusCode: string
   grossAmount: string
   signatureKey: string
+  signatureSecretKey?: string
 }): { valid: boolean; reason?: string; expectedPrefix?: string } {
-  const serverKey = getServerKey()
-  if (!serverKey) {
-    return { valid: false, reason: 'MIDTRANS_SERVER_KEY kosong di server' }
+  const secretKey = (
+    params.signatureSecretKey ?? getSignatureSecretKey()
+  ).trim()
+  if (!secretKey) {
+    return {
+      valid: false,
+      reason: 'MIDTRANS_SIGNATURE_KEY / MIDTRANS_SERVER_KEY kosong di server',
+    }
   }
   if (!params.signatureKey) {
     return { valid: false, reason: 'signature_key kosong pada payload' }
@@ -180,7 +195,7 @@ export function verifyMidtransSignature(params: {
   const expectedHash = crypto
     .createHash('sha512')
     .update(
-      `${params.orderId}${params.statusCode}${params.grossAmount}${serverKey}`
+      `${params.orderId}${params.statusCode}${params.grossAmount}${secretKey}`
     )
     .digest('hex')
 
@@ -200,7 +215,8 @@ export function verifyMidtransSignature(params: {
   if (!isMatch) {
     return {
       valid: false,
-      reason: 'Hash SHA-512 tidak cocok dengan MIDTRANS_SERVER_KEY server',
+      reason:
+        'Hash SHA-512 tidak cocok dengan MIDTRANS_SIGNATURE_KEY / MIDTRANS_SERVER_KEY server',
       expectedPrefix: expectedHash.slice(0, 12),
     }
   }

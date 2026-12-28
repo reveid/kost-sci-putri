@@ -57,11 +57,19 @@ export async function POST(request: NextRequest) {
     }
 
     // 1. Verifikasi signature_key secara kriptografis (SHA-512)
+    //    Mendukung Signature Secret Key terpisah (Midtrans Dashboard terbaru) dengan fallback ke Server Key
+    const signatureSecretKey = (
+      process.env.MIDTRANS_SIGNATURE_KEY ||
+      process.env.MIDTRANS_SERVER_KEY ||
+      ''
+    ).trim()
+
     const verification = verifyMidtransSignature({
       orderId,
       statusCode,
       grossAmount,
       signatureKey,
+      signatureSecretKey,
     })
 
     if (!verification.valid) {
@@ -70,6 +78,9 @@ export async function POST(request: NextRequest) {
         statusCode,
         grossAmount,
         reason: verification.reason,
+        keySource: process.env.MIDTRANS_SIGNATURE_KEY
+          ? 'MIDTRANS_SIGNATURE_KEY'
+          : 'MIDTRANS_SERVER_KEY',
         receivedPrefix: signatureKey.slice(0, 12),
         expectedPrefix: verification.expectedPrefix,
         isProductionEnv: process.env.MIDTRANS_IS_PRODUCTION ?? 'unset',
